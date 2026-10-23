@@ -1433,9 +1433,27 @@ impl App {
             .unwrap_or(0)
     }
 
-    /// Open the commit message dialog for a fresh commit.
+    /// Open the commit message dialog for a fresh commit, pre-filled from commit.template.
     pub fn open_commit_input(&mut self) {
-        self.commit_textarea = Self::new_commit_textarea(self.theme().input_text);
+        let template = self
+            .selected_repo_idx()
+            .and_then(|index| self.repos.get(index))
+            .and_then(|repo| {
+                let git_bin = self.config.general.git.as_deref().unwrap_or("git");
+                crate::git::get_commit_template(&repo.path, git_bin)
+            })
+            .unwrap_or_default();
+        let input_text_color = self.theme().input_text;
+        let lines: Vec<String> = template.split('\n').map(str::to_string).collect();
+        let mut textarea = if lines.is_empty() {
+            Self::new_commit_textarea(input_text_color)
+        } else {
+            let mut textarea = TextArea::new(lines);
+            Self::style_commit_textarea(&mut textarea, input_text_color);
+            textarea
+        };
+        textarea.move_cursor(tui_textarea::CursorMove::Top);
+        self.commit_textarea = textarea;
         self.commit_is_amend = false;
         self.mode = AppMode::CommitMessageInput;
     }
@@ -5012,6 +5030,54 @@ mod tests {
         let (mut app, _tmp) = make_app();
         app.open_commit_input();
         assert!(matches!(app.mode, AppMode::CommitMessageInput));
+        assert!(!app.commit_is_amend);
+    }
+
+    #[test]
+    fn open_commit_input_prefills_template_for_selected_repo() {
+        let (mut app, temp_dir) = make_app();
+        let repo_path = temp_dir.path().join("repo");
+        std::fs::create_dir_all(&repo_path).unwrap();
+        init_temp_repo(&repo_path);
+        let template = "# Keep this comment\nSubject\n\nBody";
+        std::fs::write(repo_path.join("template.txt"), template).unwrap();
+        git2::Repository::open(&repo_path)
+            .unwrap()
+            .config()
+            .unwrap()
+            .set_str("commit.template", "template.txt")
+            .unwrap();
+        let path = repo_path.to_string_lossy().into_owned();
+        app.state.sections[0].repos.push(path.clone());
+        app.repos = vec![crate::git::RepoStatus::error_entry(&path, "")];
+
+        app.open_commit_input();
+
+        assert_eq!(app.commit_message_text(), template);
+        assert_eq!(app.commit_textarea.cursor(), (0, 0));
+        assert!(!app.commit_is_amend);
+        assert!(matches!(app.mode, AppMode::CommitMessageInput));
+    }
+
+    #[test]
+    fn open_commit_input_stays_blank_when_template_is_missing() {
+        let (mut app, temp_dir) = make_app();
+        let repo_path = temp_dir.path().join("repo");
+        std::fs::create_dir_all(&repo_path).unwrap();
+        init_temp_repo(&repo_path);
+        git2::Repository::open(&repo_path)
+            .unwrap()
+            .config()
+            .unwrap()
+            .set_str("commit.template", "missing-template.txt")
+            .unwrap();
+        let path = repo_path.to_string_lossy().into_owned();
+        app.state.sections[0].repos.push(path.clone());
+        app.repos = vec![crate::git::RepoStatus::error_entry(&path, "")];
+
+        app.open_commit_input();
+
+        assert!(app.commit_message_text().trim().is_empty());
         assert!(!app.commit_is_amend);
     }
 

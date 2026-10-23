@@ -329,6 +329,35 @@ pub fn get_commit_history(
     Ok(entries)
 }
 
+/// Load the configured commit-message template for `repo_path`, if present and readable.
+/// Git resolves configuration precedence and expands `~` with `--path`; relative
+/// template paths are interpreted from the repository root.
+pub fn get_commit_template(repo_path: &str, git_bin: &str) -> Option<String> {
+    let repo_root = std::path::Path::new(repo_path).canonicalize().ok()?;
+    let output = std::process::Command::new(git_bin)
+        .args(["config", "--path", "--get", "commit.template"])
+        .current_dir(&repo_root)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+
+    let configured_path = String::from_utf8(output.stdout).ok()?;
+    let configured_path = configured_path.trim_end_matches(['\r', '\n']);
+    if configured_path.is_empty() {
+        return None;
+    }
+
+    let template_path = std::path::Path::new(configured_path);
+    let template_path = if template_path.is_absolute() {
+        template_path.to_path_buf()
+    } else {
+        repo_root.join(template_path)
+    };
+    std::fs::read_to_string(template_path).ok()
+}
+
 /// Return the full commit message of HEAD (summary + blank line + body), or `None`
 /// if the repository has no commits or the path cannot be opened.
 pub fn get_head_commit_message(path: &str) -> Option<String> {
@@ -890,6 +919,76 @@ fn truncate_text(text: String) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn init_template_test_repo(path: &std::path::Path) {
+        let repo = Repository::init(path).unwrap();
+        repo.config().unwrap().set_str("user.name", "Test").unwrap();
+    }
+
+    #[test]
+    fn get_commit_template_reads_relative_configured_path_from_repo_root() {
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let repo_path = temp_dir.path().join("repo");
+        std::fs::create_dir_all(&repo_path).unwrap();
+        init_template_test_repo(&repo_path);
+        let template_path = repo_path.join("message-template.txt");
+        std::fs::write(&template_path, "# Template\n\nSubject\n").unwrap();
+        Repository::open(&repo_path)
+            .unwrap()
+            .config()
+            .unwrap()
+            .set_str("commit.template", "message-template.txt")
+            .unwrap();
+
+        assert_eq!(
+            get_commit_template(repo_path.to_str().unwrap(), "git").as_deref(),
+            Some("# Template\n\nSubject\n")
+        );
+    }
+
+    #[test]
+    fn get_commit_template_reads_absolute_configured_path() {
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let repo_path = temp_dir.path().join("repo");
+        std::fs::create_dir_all(&repo_path).unwrap();
+        init_template_test_repo(&repo_path);
+        let template_path = temp_dir.path().join("absolute-template.txt");
+        std::fs::write(&template_path, "absolute template").unwrap();
+        Repository::open(&repo_path)
+            .unwrap()
+            .config()
+            .unwrap()
+            .set_str("commit.template", template_path.to_str().unwrap())
+            .unwrap();
+
+        assert_eq!(
+            get_commit_template(repo_path.to_str().unwrap(), "git").as_deref(),
+            Some("absolute template")
+        );
+    }
+
+    #[test]
+    fn get_commit_template_returns_none_when_unset_or_unreadable() {
+        let temp_dir = tempfile::TempDir::new().unwrap();
+        let repo_path = temp_dir.path().join("repo");
+        std::fs::create_dir_all(&repo_path).unwrap();
+        init_template_test_repo(&repo_path);
+        let repo = Repository::open(&repo_path).unwrap();
+        repo.config()
+            .unwrap()
+            .set_str("commit.template", "missing-template.txt")
+            .unwrap();
+
+        assert_eq!(
+            get_commit_template(repo_path.to_str().unwrap(), "git"),
+            None
+        );
+        repo.config().unwrap().remove("commit.template").unwrap();
+        assert_eq!(
+            get_commit_template(repo_path.to_str().unwrap(), "git"),
+            None
+        );
+    }
 
     #[test]
     fn truncate_text_short_text_unchanged() {

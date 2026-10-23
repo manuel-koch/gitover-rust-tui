@@ -255,10 +255,13 @@ staged and open a multiline commit message popup:
   where N is the current staged-file count and M is the number of files changed
   in the HEAD commit
 - `Enter` submits the commit; `Shift-enter` / `Alt-enter` inserts a newline into the
-  message; `Esc` cancels
+  message; `Ctrl-J` also inserts a newline in terminals that encode Shift-Enter as
+  line feed (such as Zed); `Esc` cancels
 - Arrow keys (`←` / `→`) move the cursor within the message; full in-line cursor
   navigation is supported
-- Amend Commit pre-fills the message with the current HEAD commit message
+- New Commit pre-fills the message from the selected repository's effective Git `commit.template` setting, when configured; Git's normal config precedence applies, relative paths resolve from the repository root, and `~` paths are expanded by Git
+- Template contents (including comment lines) are inserted as plain text; absent, empty, or unreadable templates leave a blank dialog
+- Amend Commit pre-fills the message with the current HEAD commit message and ignores `commit.template`
 - Runs `git commit -m <message>` or `git commit --amend -m <message>`
 
 **Amend Commit** is also available from the per-repo action menu (`a`, see
