@@ -1,4 +1,5 @@
 REPO_ROOT := $(realpath $(dir $(abspath $(firstword $(MAKEFILE_LIST)))))
+VERBOSE   := false
 
 ifeq ($(CARGO_TARGET_DIR),)
 export CARGO_TARGET_DIR := $(REPO_ROOT)/target
@@ -19,8 +20,8 @@ COVERAGE_THRESHOLD := 80
 
 # Run cargo check/clippy and report all warnings
 lint:
-	cargo check
-	cargo clippy
+	cargo check $(if $(filter true,$(strip $(VERBOSE))),,--quiet)
+	cargo clippy $(if $(filter true,$(strip $(VERBOSE))),,--quiet)
 
 # Run cargo fmt to enforce consistent formatting
 format:
@@ -59,7 +60,7 @@ install:
 
 # Run all unit and integration tests
 test:
-	cargo test
+	cargo test $(if $(filter true,$(strip $(VERBOSE))),,--quiet)
 
 # Run all tests and print a per-file coverage summary.
 # Fails if total line coverage of testable files drops below $(COVERAGE_THRESHOLD).
@@ -70,6 +71,7 @@ test:
 test-coverage:
 	cargo llvm-cov \
 		--ignore-filename-regex "(ui|main)\.rs" \
+		$(if $(filter true,$(strip $(VERBOSE))),,--quiet) \
 		--fail-under-lines $(COVERAGE_THRESHOLD)
 
 # Same as test-coverage but also prints uncovered line numbers per file.
@@ -79,6 +81,7 @@ test-coverage:
 test-coverage-missing:
 	cargo llvm-cov \
 		--ignore-filename-regex "(ui|main)\.rs" \
+		$(if $(filter true,$(strip $(VERBOSE))),,--quiet) \
 		--fail-under-lines $(COVERAGE_THRESHOLD) \
 		--show-missing-lines
 
