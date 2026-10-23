@@ -358,6 +358,8 @@ where
         wake_detected = poll_indicates_wake(wall_waited, poll_start_monotonic.elapsed());
         if input_ready {
             let ev = event::read()?;
+            let ev =
+                normalize_modified_enter_event(ev, matches!(app.mode, AppMode::CommitMessageInput));
             if let Event::Key(key) = &ev {
                 dlog!(
                     "key: code={:?} modifiers={:?} mode={:?} pre_poll_stall={:?}",
@@ -2369,6 +2371,27 @@ fn handle_rename_branch_key(
     }
 }
 
+/// Normalize terminal encodings used for Shift-Enter while editing multiline
+/// text. Zed sends LF as Ctrl+J in raw mode. Restrict normalization to text
+/// editors so Ctrl+J retains its original meaning elsewhere.
+fn normalize_modified_enter_event(event: Event, editing_multiline_text: bool) -> Event {
+    if !editing_multiline_text {
+        return event;
+    }
+    let Event::Key(mut key) = event else {
+        return event;
+    };
+
+    if key.code == KeyCode::Char('j') && key.modifiers == KeyModifiers::CONTROL {
+        key.code = KeyCode::Enter;
+        key.modifiers = KeyModifiers::SHIFT;
+    } else if key.code == KeyCode::Char('\n') && key.modifiers.contains(KeyModifiers::SHIFT) {
+        key.code = KeyCode::Enter;
+    }
+
+    Event::Key(key)
+}
+
 fn handle_commit_message_key(
     app: &mut App,
     op_tx: &std::sync::mpsc::Sender<OpResult>,
@@ -2727,6 +2750,42 @@ fn refresh_section_repos(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn shift_enter_line_feed_encoding_normalizes_to_shift_enter() {
+        for key in [
+            crossterm::event::KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
+            crossterm::event::KeyEvent::new(KeyCode::Char('\n'), KeyModifiers::SHIFT),
+        ] {
+            let Event::Key(normalized_key) = normalize_modified_enter_event(Event::Key(key), true)
+            else {
+                panic!("key event should remain a key event");
+            };
+            assert_eq!(normalized_key.code, KeyCode::Enter);
+            assert_eq!(normalized_key.modifiers, KeyModifiers::SHIFT);
+        }
+    }
+
+    #[test]
+    fn alt_enter_is_not_changed_by_shift_enter_normalization() {
+        let key = crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
+        let normalized_event = normalize_modified_enter_event(Event::Key(key), true);
+        assert_eq!(normalized_event, Event::Key(key));
+    }
+
+    #[test]
+    fn ctrl_j_is_unchanged_outside_multiline_text_editing() {
+        let key = crossterm::event::KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL);
+        let normalized_event = normalize_modified_enter_event(Event::Key(key), false);
+        assert_eq!(normalized_event, Event::Key(key));
+    }
+
+    #[test]
+    fn ordinary_enter_is_not_changed_by_modified_enter_normalization() {
+        let key = crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let normalized_event = normalize_modified_enter_event(Event::Key(key), true);
+        assert_eq!(normalized_event, Event::Key(key));
+    }
 
     #[test]
     fn wall_clock_ahead_of_monotonic_is_detected_as_wake() {
