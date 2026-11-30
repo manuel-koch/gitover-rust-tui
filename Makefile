@@ -11,54 +11,57 @@ endif
 # terminal emulator harness.
 COVERAGE_THRESHOLD := 80
 
-.PHONY: lint format \
-	build-debug build-debug-and-run \
-	build-release build-release-and-run \
-	test test-coverage test-coverage-missing \
-	install tag-version \
-	outdated-dependencies upgrade-dependencies
-
 # Run cargo check/clippy and report all warnings
+.PHONY: lint
 lint:
 	cargo check $(if $(filter true,$(strip $(VERBOSE))),,--quiet)
 	cargo clippy $(if $(filter true,$(strip $(VERBOSE))),,--quiet)
 
 # Run cargo fmt to enforce consistent formatting
+.PHONY: format
 format:
 	cargo fmt
 
 # Build debug binary (output: target/debug/gitover)
+.PHONY: build-debug
 build-debug:
 	cargo build
 	@echo "Built: $(CARGO_TARGET_DIR)/debug/gitover"
 
 # Build debug binary and launch it
+.PHONY: build-debug-and-run
 build-debug-and-run:
 	cargo run
 
 # Build debug binary and launch it with logging
+.PHONY: build-debug-and-run-with-logs
 build-debug-and-run-with-logs:
 	cargo run -- --debug-log gitover_$(shell date +%s).log
 
+.PHONY: build-debug-and-run-with-sandbox-repos
 build-debug-and-run-with-sandbox-repos: build-debug
 	mkdir -p ~/tmp/gitover-sandbox
 	./create-sandbox-repos.sh ~/tmp/gitover-sandbox
 	cd ~/tmp/gitover-sandbox && $(CARGO_TARGET_DIR)/debug/gitover --state gitover.state.yaml
 
 # Build optimized release binary (output: ${CARGO_TARGET_DIR}/release/gitover)
+.PHONY: build-release
 build-release:
 	cargo build --release
 	@echo "Built: $(CARGO_TARGET_DIR)/release/gitover"
 
 # Build optimized release binary
+.PHONY: build-release-and-run
 build-release-and-run: build-release
 	$(CARGO_TARGET_DIR)/release/gitover
 
 # Build optimized release binary and install it `~/.cargo/bin`
+.PHONY: install
 install:
 	cargo install --path .
 
 # Run all unit and integration tests
+.PHONY: test
 test:
 	cargo test $(if $(filter true,$(strip $(VERBOSE))),,--quiet)
 
@@ -68,6 +71,7 @@ test:
 # and cannot be unit-tested without a full terminal emulator harness.
 # Requires: cargo install cargo-llvm-cov
 #           rustup component add llvm-tools-preview
+.PHONY: test-coverage
 test-coverage:
 	cargo llvm-cov \
 		--ignore-filename-regex "(ui|main)\.rs" \
@@ -78,6 +82,7 @@ test-coverage:
 # Useful for finding exactly which lines to target with new tests.
 # Still enforces the coverage threshold — use this variant when you want the
 # line-level hint and the build to fail below $(COVERAGE_THRESHOLD)%.
+.PHONY: test-coverage-missing
 test-coverage-missing:
 	cargo llvm-cov \
 		--ignore-filename-regex "(ui|main)\.rs" \
@@ -86,14 +91,17 @@ test-coverage-missing:
 		--show-missing-lines
 
 # Show available dependency upgrades (within semver bounds)
+.PHONY: outdated-dependencies
 outdated-dependencies:
 	cargo update --dry-run
 
 # Apply dependency upgrades to Cargo.lock (within semver bounds)
+.PHONY: upgrade-dependencies
 upgrade-dependencies:
 	cargo update
 
 # Tag HEAD with the version from Cargo.toml (e.g. v0.2.0)
+.PHONY: tag-version
 tag-version:
 	$(eval VERSION := $(shell grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/'))
 	git tag v$(VERSION) HEAD
