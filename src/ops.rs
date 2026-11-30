@@ -252,16 +252,67 @@ fn fetch_latest_release_tag() -> Option<String> {
     }
 }
 
+fn configured_fetch_remote_name(repo: &git2::Repository) -> Result<Option<String>, git2::Error> {
+    match repo.head() {
+        Ok(head) => {
+            if let Some(head_refname) = head.name() {
+                match repo.branch_upstream_remote(head_refname) {
+                    Ok(remote_name) => {
+                        if let Some(remote_name) = remote_name.as_str() {
+                            return Ok(Some(remote_name.to_string()));
+                        }
+                    }
+                    Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Err(error) if error.code() == git2::ErrorCode::UnbornBranch => {}
+        Err(error) => return Err(error),
+    }
+
+    match repo.find_remote("origin") {
+        Ok(remote) => {
+            drop(remote);
+            Ok(Some("origin".to_string()))
+        }
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn run_op(repo_path: &str, request: &OpRequest, git_bin: &str) -> (bool, Vec<String>) {
     let mut lines = Vec::new();
 
     let ok = match request {
-        OpRequest::Fetch => run_git(
-            git_bin,
-            repo_path,
-            &["fetch", "origin", "--prune"],
-            &mut lines,
-        ),
+        OpRequest::Fetch => {
+            let repo = match git2::Repository::open(repo_path) {
+                Ok(repo) => repo,
+                Err(error) => {
+                    lines.push(format!(
+                        "error: could not inspect repository remotes: {error}"
+                    ));
+                    return (false, lines);
+                }
+            };
+            let remote_name = match configured_fetch_remote_name(&repo) {
+                Ok(Some(remote_name)) => remote_name,
+                Ok(None) => {
+                    lines.push(
+                        "no upstream or 'origin' remote configured; skipping fetch".to_string(),
+                    );
+                    return (true, lines);
+                }
+                Err(error) => {
+                    lines.push(format!(
+                        "error: could not inspect repository remotes: {error}"
+                    ));
+                    return (false, lines);
+                }
+            };
+            let fetch_arguments = ["fetch", remote_name.as_str(), "--prune"];
+            run_git(git_bin, repo_path, &fetch_arguments, &mut lines)
+        }
 
         OpRequest::Pull => {
             let stashed = maybe_stash(git_bin, repo_path, &mut lines);
@@ -837,6 +888,79 @@ mod tests {
         );
         rx.recv_timeout(std::time::Duration::from_secs(15))
             .expect("op result within timeout")
+    }
+
+    #[test]
+    fn fetch_without_remote_is_skipped_without_error() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = make_committed_repo(&tmp);
+
+        let result = run_op_sync(&path, OpRequest::Fetch);
+
+        assert!(
+            result.success,
+            "fetch without a remote should be skipped successfully"
+        );
+        assert!(
+            result
+                .lines
+                .iter()
+                .any(|line| line.contains("no upstream or 'origin' remote configured")),
+            "the skip should explain why no fetch was attempted"
+        );
+    }
+
+    #[test]
+    fn fetch_uses_current_branch_upstream_remote_instead_of_origin() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = make_committed_repo(&tmp);
+        let remote_path = tmp.path().join("upstream-repo.git");
+        let remote = git2::Repository::init_bare(&remote_path).expect("create bare remote");
+        drop(remote);
+
+        let repo = git2::Repository::open(&path).unwrap();
+        repo.remote("origin", "/path/that/does/not/exist")
+            .expect("configure origin remote");
+        repo.remote("upstream", remote_path.to_str().unwrap())
+            .expect("configure upstream remote");
+        let mut config = repo.config().unwrap();
+        config
+            .set_str("branch.main.remote", "upstream")
+            .expect("configure branch upstream remote");
+        config
+            .set_str("branch.main.merge", "refs/heads/main")
+            .expect("configure branch upstream branch");
+
+        let result = run_op_sync(&path, OpRequest::Fetch);
+
+        assert!(
+            result.success,
+            "fetch should use the branch's configured upstream remote: {:?}",
+            result.lines
+        );
+        assert!(
+            !result
+                .lines
+                .iter()
+                .any(|line| line.contains("no upstream or 'origin' remote configured")),
+            "a configured upstream remote should not be treated as missing"
+        );
+    }
+
+    #[test]
+    fn fetch_with_unavailable_origin_still_reports_failure() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = make_committed_repo(&tmp);
+        let repo = git2::Repository::open(&path).unwrap();
+        repo.remote("origin", "/path/that/does/not/exist")
+            .expect("configure origin remote");
+
+        let result = run_op_sync(&path, OpRequest::Fetch);
+
+        assert!(
+            !result.success,
+            "an actual fetch failure must remain an error"
+        );
     }
 
     #[test]

@@ -164,7 +164,7 @@ lists all available actions with their shortcut key. Dismiss with `Esc`.
 
 | Key (in menu) | Action |
 |---------------|--------|
-| `f` | Fetch — runs `git fetch origin --prune`; triggers a status refresh on completion |
+| `f` | Fetch — fetches the current branch's configured upstream remote, falling back to `origin`; if neither is configured, skips and logs an informational message. Triggers a status refresh on completion |
 | `p` | Pull — runs `git pull --prune`; auto-stashes dirty changes before pull, pops stash afterwards |
 | `Shift-p` | Push — pushes current branch; automatically sets upstream (`--set-upstream origin HEAD`) if not configured |
 | `Alt-Shift-p` | Force Push — pushes with `--force --set-upstream origin HEAD` (confirmation dialog shown first) |
