@@ -100,6 +100,10 @@ outdated-dependencies:
 upgrade-dependencies:
 	cargo update
 
+.PHONY: audit
+audit:
+	cargo audit --quiet
+
 .PHONY: graphify-update
 graphify-update:
 	graphify update .
