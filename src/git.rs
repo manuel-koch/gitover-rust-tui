@@ -131,7 +131,7 @@ impl HistoryFilter {
 pub fn collect_commit_tags(repo: &git2::Repository) -> HashMap<git2::Oid, Vec<TagEntry>> {
     let mut map: HashMap<git2::Oid, Vec<TagEntry>> = HashMap::new();
     if let Ok(tag_names) = repo.tag_names(None) {
-        for name in tag_names.iter().flatten() {
+        for name in tag_names.iter().filter_map(Result::ok).flatten() {
             let refname = format!("refs/tags/{}", name);
             let reference = match repo.find_reference(&refname) {
                 Ok(r) => r,
@@ -146,7 +146,12 @@ pub fn collect_commit_tags(repo: &git2::Repository) -> HashMap<git2::Oid, Vec<Ta
             let annotation = reference
                 .target()
                 .and_then(|oid| repo.find_tag(oid).ok())
-                .and_then(|tag| tag.message().map(|m| m.trim().to_string()));
+                .and_then(|tag| {
+                    tag.message()
+                        .ok()
+                        .flatten()
+                        .map(|message| message.trim().to_string())
+                });
             map.entry(commit_oid).or_default().push(TagEntry {
                 name: name.to_string(),
                 annotation,
@@ -271,8 +276,8 @@ pub fn get_commit_history(
         let short_hash = format!("{:.prec$}", commit.id(), prec = COMMIT_HASH_SHORT_LEN);
         let author = commit.author().name().unwrap_or("?").to_string();
         let author_email = commit.author().email().unwrap_or("").to_string();
-        let summary = commit.summary().unwrap_or("").to_string();
-        let body = commit.body().unwrap_or("").to_string();
+        let summary = commit.summary().ok().flatten().unwrap_or("").to_string();
+        let body = commit.body().ok().flatten().unwrap_or("").to_string();
 
         // Format timestamp as local time YYYY-MM-DD HH:MM:SS
         let ts = commit.time();
@@ -310,7 +315,7 @@ pub fn get_commit_history(
             if case_sensitive_sort {
                 deltas.sort_unstable_by(|a, b| a.path.cmp(&b.path));
             } else {
-                deltas.sort_unstable_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()));
+                deltas.sort_unstable_by_key(|delta| delta.path.to_lowercase());
             }
             deltas
         };
@@ -363,7 +368,7 @@ pub fn get_commit_template(repo_path: &str, git_bin: &str) -> Option<String> {
 pub fn get_head_commit_message(path: &str) -> Option<String> {
     let repo = Repository::open(path).ok()?;
     let commit = repo.head().ok()?.peel_to_commit().ok()?;
-    Some(commit.message()?.to_string())
+    Some(commit.message().ok()?.to_string())
 }
 
 /// Return the number of files changed in the HEAD commit (diff vs its first parent).
@@ -611,7 +616,13 @@ fn get_branch_name(repo: &Repository) -> String {
             // Read the branch name directly from the HEAD symbolic reference.
             repo.find_reference("HEAD")
                 .ok()
-                .and_then(|r| r.symbolic_target().map(|s| s.to_string()))
+                .and_then(|reference| {
+                    reference
+                        .symbolic_target()
+                        .ok()
+                        .flatten()
+                        .map(str::to_string)
+                })
                 .and_then(|refname| {
                     // refname is e.g. "refs/heads/main" — strip the prefix
                     refname.strip_prefix("refs/heads/").map(|s| s.to_string())
@@ -627,7 +638,7 @@ fn get_ahead_behind_upstream(repo: &Repository) -> Option<AheadBehind> {
     let head = repo.head().ok()?;
     let local_oid = head.target()?;
 
-    let branch_name = head.shorthand()?;
+    let branch_name = head.shorthand().ok()?;
     let branch = repo
         .find_branch(branch_name, git2::BranchType::Local)
         .ok()?;

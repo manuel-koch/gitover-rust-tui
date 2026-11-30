@@ -255,10 +255,10 @@ fn fetch_latest_release_tag() -> Option<String> {
 fn configured_fetch_remote_name(repo: &git2::Repository) -> Result<Option<String>, git2::Error> {
     match repo.head() {
         Ok(head) => {
-            if let Some(head_refname) = head.name() {
+            if let Ok(head_refname) = head.name() {
                 match repo.branch_upstream_remote(head_refname) {
                     Ok(remote_name) => {
-                        if let Some(remote_name) = remote_name.as_str() {
+                        if let Ok(remote_name) = remote_name.as_str() {
                             return Ok(Some(remote_name.to_string()));
                         }
                     }
@@ -997,7 +997,7 @@ mod tests {
 
         let repo = git2::Repository::open(&path).unwrap();
         let head = repo.head().unwrap().peel_to_commit().unwrap();
-        assert_eq!(head.summary().unwrap_or(""), "test commit");
+        assert_eq!(head.summary().ok().flatten().unwrap_or(""), "test commit");
     }
 
     #[test]
@@ -1321,7 +1321,10 @@ mod tests {
 
         let repo = git2::Repository::open(&path).unwrap();
         let head = repo.head().unwrap().peel_to_commit().unwrap();
-        assert_eq!(head.summary().unwrap_or(""), "amended message");
+        assert_eq!(
+            head.summary().ok().flatten().unwrap_or(""),
+            "amended message"
+        );
     }
 
     #[test]
@@ -1340,7 +1343,10 @@ mod tests {
 
         let repo = git2::Repository::open(&path).unwrap();
         let head = repo.head().unwrap().peel_to_commit().unwrap();
-        assert_eq!(head.summary().unwrap_or(""), "amended message");
+        assert_eq!(
+            head.summary().ok().flatten().unwrap_or(""),
+            "amended message"
+        );
     }
 
     #[test]
