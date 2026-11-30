@@ -100,6 +100,16 @@ outdated-dependencies:
 upgrade-dependencies:
 	cargo update
 
+.PHONY: graphify-update
+graphify-update:
+	graphify update .
+	graphify export html
+	graphify export callflow-html
+
+.PHONY: graphify-watch
+graphify-watch:
+	graphify watch
+
 # Tag HEAD with the version from Cargo.toml (e.g. v0.2.0)
 .PHONY: tag-version
 tag-version:

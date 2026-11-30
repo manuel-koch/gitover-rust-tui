@@ -3,3 +3,6 @@
 
 # user settings for Claude
 .claude/settings.local.json
+
+# graphify output
+/graphify-out/**
